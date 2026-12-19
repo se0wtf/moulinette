@@ -1,0 +1,118 @@
+# Moulinette configuration
+# Copy to config/moulinette.yaml and adjust paths for your setup.
+
+source:
+  path: "/source"
+
+settings:
+  max_concurrent_transcodes: 2
+  max_cpu_cores: 4
+  max_memory_mb: 8192
+  web_bind: "0.0.0.0"
+  web_port: 8080
+  mass_delete_threshold: 10
+  scan_timeout_seconds: 30
+  write_timeout_seconds: 300
+  # When true (default), videos that match no rule are skipped entirely.
+  # Set to false to apply the default transcode to unmatched videos.
+  transcode_only_matched: true
+
+destination_libraries:
+  - name: "immich"
+    path: "/dest/immich"
+    type: "normal"
+    container: "mp4"
+
+  - name: "zbk-resolve"
+    path: "/dest/resolve"
+    type: "sshfs"
+    container: "mp4"
+
+# Default configuration — inherited by all rules for unset fields.
+# Applied to unmatched videos only when transcode_only_matched is false.
+default:
+  keep_framerate: true
+  keep_aspect_ratio: true
+  keep_timecode: true
+  container: "mp4"
+  transcode:
+    codec: "hevc"
+    resolution: "1080p"
+    crf: 23
+    audio: "copy"
+  destinations:
+    - "immich"
+    - "zbk-resolve"
+
+# Rules are evaluated per-destination, top to bottom.
+# First rule whose match conditions match the video's exiftool metadata
+# AND whose destinations list includes the target destination wins.
+#
+# Match fields are generic exiftool field names.
+# Within one `-` entry: all fields must match (AND).
+# Between `-` entries: any entry matching wins (OR).
+rules:
+  # GoPro HERO13 Black → Immich: LUT per color mode, denoise for high ISO
+  - name: "GoPro HERO13 Black → Immich"
+    match:
+      - Make: "GoPro"
+        Model: "HERO13 Black"
+    filter:
+      match:
+        - ColorMode: "GPLOG2"
+          apply_lut: "./luts/gopro-gplog2-to-rec709.cube"
+        - ColorMode: "GP-Log"
+          apply_lut: "./luts/gopro-gplog-to-rec709.cube"
+        - ISO: "800+"
+          apply_noise_reduction: true
+    destinations:
+      - "immich"
+
+  # GoPro HERO13 Black → Resolve proxy: no LUT (graded in Resolve)
+  # Inherits default transcode params, no filters.
+  - name: "GoPro HERO13 Black → Resolve"
+    match:
+      - Make: "GoPro"
+        Model: "HERO13 Black"
+    destinations:
+      - "zbk-resolve"
+
+  # DJI → Immich: LUT for D-Log M and HLG
+  - name: "DJI → Immich"
+    match:
+      - Make: "DJI"
+    filter:
+      match:
+        - ColorMode: "D-Log M"
+          apply_lut: "./luts/dji-dlogm-to-rec709.cube"
+        - ColorMode: "HLG"
+          apply_lut: "./luts/dji-hlg-to-rec709.cube"
+    destinations:
+      - "immich"
+
+  # DJI → Resolve proxy: no LUT
+  - name: "DJI → Resolve"
+    match:
+      - Make: "DJI"
+    destinations:
+      - "zbk-resolve"
+
+  # iPhone → Immich: LUT for Apple Log
+  - name: "Apple → Immich"
+    match:
+      - Make: "Apple"
+    filter:
+      match:
+        - ColorMode: "Apple Log"
+          apply_lut: "./luts/apple-log-to-rec709.cube"
+        - TransferCharacteristics: "SMPTE ST 2084"
+          apply_lut: "./luts/apple-hdr-to-rec709.cube"
+    destinations:
+      - "immich"
+
+  # iPhone → Resolve proxy: no LUT
+  - name: "Apple → Resolve"
+    match:
+      - Make: "Apple"
+    destinations:
+      - "zbk-resolve"
