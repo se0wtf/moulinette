@@ -33,5 +33,5 @@ WORKDIR /config
 
 EXPOSE 8080
 
-ENTRYPOINT ["moulinette"]
-CMD ["-serve", "-config", "/config/moulinette.yaml"]
+ENTRYPOINT ["moulinette", "-config", "/config/moulinette.yaml"]
+CMD ["-serve"]
