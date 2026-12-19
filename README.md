@@ -60,6 +60,10 @@ See [`moulinette.yaml.example`](./moulinette.yaml.example) for the full schema. 
 - **Log profile detection**: Three states (known/unknown/failure). Unknown or failure blocks transcoding — never silently falls back to Rec.709
 - **Basename collisions**: Files sharing a basename with different extensions are logged and skipped
 
+## Implementation
+
+See [`docs/implementation-plan.md`](docs/implementation-plan.md) for the phased implementation plan with acceptance criteria for each phase.
+
 ## Architecture decisions
 
 See [`docs/adr/`](./docs/adr/) for the full decision record:
