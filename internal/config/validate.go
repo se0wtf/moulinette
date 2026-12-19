@@ -167,27 +167,46 @@ func (c *Config) validateNoOverlap() []string {
 	var errs []string
 
 	type namedPath struct {
-		label string
-		path  string
+		label    string
+		path     string
+		resolved string
 	}
 	paths := []namedPath{}
 	if strings.TrimSpace(c.Source.Path) != "" {
-		paths = append(paths, namedPath{"source", c.ResolvePath(c.Source.Path)})
+		path := c.ResolvePath(c.Source.Path)
+		paths = append(paths, namedPath{"source", path, resolveSymlinks(path)})
 	}
 	for _, d := range c.Destinations {
 		if strings.TrimSpace(d.Path) != "" && d.Name != "" {
-			paths = append(paths, namedPath{fmt.Sprintf("destination %q", d.Name), c.ResolvePath(d.Path)})
+			path := c.ResolvePath(d.Path)
+			paths = append(paths, namedPath{fmt.Sprintf("destination %q", d.Name), path, resolveSymlinks(path)})
 		}
 	}
 
 	for i := 0; i < len(paths); i++ {
 		for j := i + 1; j < len(paths); j++ {
-			if pathsOverlap(paths[i].path, paths[j].path) {
-				errs = append(errs, fmt.Sprintf("overlapping paths: %s (%s) and %s (%s)", paths[i].label, paths[i].path, paths[j].label, paths[j].path))
+			a, b := paths[i], paths[j]
+			if pathsOverlap(a.path, b.path) {
+				errs = append(errs, fmt.Sprintf("overlapping paths: %s (%s) and %s (%s)", a.label, a.path, b.label, b.path))
+				continue
+			}
+			if pathsOverlap(a.resolved, b.resolved) {
+				errs = append(errs, fmt.Sprintf("overlapping paths after resolving symlinks: %s (%s -> %s) and %s (%s -> %s)", a.label, a.path, a.resolved, b.label, b.path, b.resolved))
 			}
 		}
 	}
 	return errs
+}
+
+// resolveSymlinks returns the canonical form of an existing path. Paths that
+// do not exist yet retain their lexical form so startup validation still
+// catches configured overlaps before directories are created.
+func resolveSymlinks(path string) string {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return path
+	}
+	return resolved
 }
 
 // pathsOverlap reports whether one cleaned absolute path is equal to or
