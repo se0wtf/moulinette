@@ -1,0 +1,5 @@
+module github.com/se0wtf/moulinette
+
+go 1.26.12
+
+require gopkg.in/yaml.v3 v3.0.1

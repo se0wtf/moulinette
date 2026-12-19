@@ -30,7 +30,8 @@ go.work.sum
 .env
 
 # Local config with real paths — use moulinette.yaml.example as template
-config/
+# Anchored to repo root so internal/config/ (source) is not ignored.
+/config/
 
 # Editor/IDE
 # .idea/
