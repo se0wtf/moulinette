@@ -58,12 +58,13 @@ jobs:
         with:
           context: .
           push: false
+          load: true
           tags: moulinette:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
       - name: Verify image
         run: |
-          docker run --rm moulinette:ci -h 2>&1 || true
           docker run --rm --entrypoint exiftool moulinette:ci -ver
           docker run --rm --entrypoint ffmpeg moulinette:ci -version 2>&1 | head -1
+          docker run --rm --entrypoint /usr/local/bin/moulinette moulinette:ci -h 2>&1 || true
