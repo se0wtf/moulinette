@@ -24,9 +24,8 @@ jobs:
 
       - name: Install ExifTool 13.69 (same as Dockerfile)
         run: |
-          curl -fsSL "https://sourceforge.net/projects/exiftool/files/Image-ExifTool-13.69.tar.gz/download" | tar xz -C /tmp
-          sudo cp /tmp/Image-ExifTool-13.69/exiftool /usr/local/bin/exiftool
-          sudo chmod +x /usr/local/bin/exiftool
+          curl -fsSL "https://sourceforge.net/projects/exiftool/files/Image-ExifTool-13.69.tar.gz/download" | sudo tar xz -C /opt
+          sudo ln -sf /opt/Image-ExifTool-13.69/exiftool /usr/local/bin/exiftool
 
       - name: Verify ExifTool version
         run: exiftool -ver
