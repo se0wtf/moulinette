@@ -2,9 +2,10 @@
 //
 // Usage:
 //
-//	moulinette -config <path> -validate   # validate config and exit
-//	moulinette -config <path> -serve      # start web UI (Phase 4)
-//	moulinette -config <path> sync        # run a sync pass (Phase 2/3)
+//	moulinette -config <path> -validate          # validate config and exit
+//	moulinette -config <path> -serve             # start web UI (Phase 4)
+//	moulinette -config <path> sync --dry-run     # print sync plan (Phase 2)
+//	moulinette -config <path> sync               # execute sync (Phase 3)
 package main
 
 import (
@@ -13,6 +14,8 @@ import (
 	"os"
 
 	"github.com/se0wtf/moulinette/internal/config"
+	"github.com/se0wtf/moulinette/internal/metadata"
+	"github.com/se0wtf/moulinette/internal/sync"
 )
 
 func main() {
@@ -48,7 +51,122 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Subcommand handling.
+	args := flag.Args()
+	if len(args) > 0 && args[0] == "sync" {
+		dryRun := false
+		for _, a := range args[1:] {
+			if a == "--dry-run" {
+				dryRun = true
+			}
+		}
+		runSync(cfg, dryRun)
+		return
+	}
+
 	// No mode flag: show usage.
 	flag.Usage()
 	os.Exit(2)
+}
+
+func runSync(cfg *config.Config, dryRun bool) {
+	exiftool := metadata.NewExifTool("")
+	if err := exiftool.CheckVersion(); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	planner := sync.NewPlanner(cfg, exiftool)
+	plan, err := planner.BuildPlan()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	printPlan(plan, dryRun)
+
+	if !dryRun {
+		fmt.Fprintln(os.Stderr, "error: sync execution is not yet implemented (Phase 3)")
+		os.Exit(1)
+	}
+}
+
+func printPlan(plan *sync.SyncPlan, dryRun bool) {
+	mode := "EXECUTE"
+	if dryRun {
+		mode = "DRY-RUN"
+	}
+	fmt.Printf("=== Sync Plan (%s) ===\n\n", mode)
+
+	// Destination statuses.
+	fmt.Println("Destinations:")
+	for _, ds := range plan.DestStatuses {
+		status := "ONLINE "
+		if !ds.Online {
+			status = "OFFLINE"
+		}
+		fmt.Printf("  %s %s", status, ds.Name)
+		if ds.Reason != "" {
+			fmt.Printf(" (%s)", ds.Reason)
+		}
+		fmt.Println()
+	}
+	fmt.Println()
+
+	// File plans.
+	fmt.Printf("Files: %d transcode, %d skip, %d errors\n",
+		plan.TranscodeCount(), countAction(plan, sync.ActionSkip), plan.ErrorCount())
+	for _, fp := range plan.FilePlans {
+		switch fp.Action {
+		case sync.ActionTranscode:
+			rule := fp.RuleName
+			if rule == "" {
+				rule = "default"
+			}
+			fmt.Printf("  [transcode] %s → %s:%s (rule: %s", fp.SourceRel, fp.DestName, fp.OutputRel, rule)
+			if fp.Params.ApplyLUT != "" {
+				fmt.Printf(", lut")
+			}
+			if fp.Params.ApplyDenoise {
+				fmt.Printf(", denoise")
+			}
+			fmt.Println(")")
+		case sync.ActionSkip:
+			fmt.Printf("  [skip]      %s → %s (%s)\n", fp.SourceRel, fp.DestName, fp.Reason)
+		case sync.ActionError:
+			fmt.Printf("  [error]     %s → %s (%s)\n", fp.SourceRel, fp.DestName, fp.Reason)
+		}
+	}
+	fmt.Println()
+
+	// Deletions.
+	if len(plan.Deletes) > 0 {
+		fmt.Printf("Deletions: %d\n", len(plan.Deletes))
+		for _, d := range plan.Deletes {
+			fmt.Printf("  [delete]    %s:%s\n", d.DestName, d.RelPath)
+		}
+		if plan.MassDeleteRequired {
+			fmt.Println("  *** MASS DELETE — confirmation required ***")
+		}
+		fmt.Println()
+	}
+
+	// Warnings.
+	if len(plan.Warnings) > 0 {
+		fmt.Println("Warnings:")
+		for _, w := range plan.Warnings {
+			fmt.Printf("  ! %s\n", w)
+		}
+		fmt.Println()
+	}
+}
+
+func countAction(plan *sync.SyncPlan, action sync.Action) int {
+	n := 0
+	for _, fp := range plan.FilePlans {
+		if fp.Action == action {
+			n++
+		}
+	}
+	return n
 }
