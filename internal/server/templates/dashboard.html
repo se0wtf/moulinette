@@ -1,0 +1,79 @@
+{{define "content"}}
+<div class="row">
+    <div class="col">
+        <div class="card">
+            <h2>Status</h2>
+            <div id="status-panel" hx-get="/status" hx-trigger="load, every 2s" hx-swap="innerHTML">
+                {{template "status" .}}
+            </div>
+        </div>
+    </div>
+    <div class="col">
+        <div class="card">
+            <h2>Destinations</h2>
+            <div id="destinations-panel" hx-get="/destinations" hx-trigger="load, every 5s" hx-swap="innerHTML">
+                {{template "destinations" .}}
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card">
+    <h2>Actions</h2>
+    <button hx-post="/dry-run" hx-target="#plan-panel" hx-swap="innerHTML"
+            hx-on::before-request="this.disabled=true"
+            hx-on::after-request="this.disabled=false">
+        Dry Run
+    </button>
+    <button hx-post="/sync" hx-target="#status-panel" hx-swap="innerHTML"
+            hx-on::before-request="this.disabled=true"
+            hx-on::after-request="this.disabled=false">
+        Sync Now
+    </button>
+    <span class="muted">Don't modify the source library during sync.</span>
+</div>
+
+<div class="card" id="plan-panel">
+    <h2>Plan</h2>
+    <p class="muted">Click "Dry Run" to preview the sync plan.</p>
+</div>
+
+<div class="row">
+    <div class="col">
+        <div class="card">
+            <h2>Live Log</h2>
+            <div class="log-container" id="log-container"
+                 hx-ext="sse"
+                 sse-connect="/logs/stream"
+                 sse-swap="message"
+                 hx-swap="beforeend">
+                {{range .Logs}}
+                <div class="log-entry {{.Level}}">
+                    <span class="log-time">{{.Time.Format "15:04:05"}}</span>{{.Message}}
+                </div>
+                {{end}}
+            </div>
+        </div>
+    </div>
+    <div class="col">
+        <div class="card">
+            <h2>Recent Transcodes</h2>
+            <div id="history-panel" hx-get="/history" hx-trigger="load, every 5s" hx-swap="innerHTML">
+                {{template "history" .}}
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card">
+    <h2>Configuration</h2>
+    <form hx-post="/config" hx-target="#config-result" hx-swap="innerHTML">
+        <textarea name="yaml" spellcheck="false">{{.ConfigYAML}}</textarea>
+        <div style="margin-top: 8px;">
+            <button type="submit">Save Config</button>
+            <span class="muted">Validated before saving. Invalid YAML is rejected.</span>
+        </div>
+    </form>
+    <div id="config-result"></div>
+</div>
+{{end}}

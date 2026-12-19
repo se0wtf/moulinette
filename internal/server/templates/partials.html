@@ -1,0 +1,118 @@
+{{define "status"}}
+<p>
+    Sync status: <span class="status {{.Status}}">{{.Status}}</span>
+    {{if .StatusError}}<span class="muted">— {{.StatusError}}</span>{{end}}
+</p>
+{{if not .LastSyncAt.IsZero}}
+<p class="muted">Last sync: {{.LastSyncAt.Format "2006-01-02 15:04:05"}}</p>
+{{end}}
+{{with .LastResult}}
+<p class="muted">
+    Last result: {{.Transcoded}} transcoded, {{.Failed}} failed, {{.Deleted}} deleted
+</p>
+{{end}}
+{{end}}
+
+{{define "destinations"}}
+<table>
+    <thead>
+        <tr><th>Name</th><th>Type</th><th>Status</th><th>Path</th></tr>
+    </thead>
+    <tbody>
+        {{range .Destinations}}
+        <tr>
+            <td>{{.Name}}</td>
+            <td>{{.Type}}</td>
+            <td><span class="status {{.Status}}">{{.Status}}</span></td>
+            <td class="muted">{{.Path}}</td>
+        </tr>
+        {{end}}
+    </tbody>
+</table>
+{{end}}
+
+{{define "history"}}
+{{if .History}}
+<table>
+    <thead>
+        <tr><th>File</th><th>Dest</th><th>Duration</th><th>Status</th></tr>
+    </thead>
+    <tbody>
+        {{range .History}}
+        <tr>
+            <td>{{.File}}</td>
+            <td>{{.DestName}}</td>
+            <td>{{.Duration.Round 1000000}}</td>
+            <td>
+                {{if .Error}}
+                <span class="status error" title="{{.Error}}">failed</span>
+                {{else}}
+                <span class="status done">ok</span>
+                {{end}}
+            </td>
+        </tr>
+        {{end}}
+    </tbody>
+</table>
+{{else}}
+<p class="muted">No transcodes yet.</p>
+{{end}}
+{{end}}
+
+{{define "plan"}}
+{{if .Plan}}
+{{$plan := .Plan}}
+<p>
+    <strong>{{$plan.TranscodeCount}}</strong> to transcode,
+    <strong>{{len $plan.Deletes}}</strong> to delete,
+    <strong>{{$plan.ErrorCount}}</strong> errors
+    {{if $plan.MassDeleteRequired}}<span class="status error">MASS DELETE</span>{{end}}
+</p>
+
+{{if $plan.Warnings}}
+<div class="error-box">
+{{range $plan.Warnings}}! {{.}}
+{{end}}
+</div>
+{{end}}
+
+<div style="margin-top: 12px;">
+    {{range $plan.FilePlans}}
+    <div class="plan-file">
+        <span class="plan-action {{.Action}}">{{.Action}}</span>
+        {{.SourceRel}} → {{.DestName}}:{{.OutputRel}}
+        {{if .RuleName}}<span class="badge">{{.RuleName}}</span>{{end}}
+        {{if .Params.ApplyLUT}}<span class="badge lut">LUT</span>{{end}}
+        {{if .Params.ApplyDenoise}}<span class="badge denoise">denoise</span>{{end}}
+        {{if .Reason}}<span class="muted">— {{.Reason}}</span>{{end}}
+    </div>
+    {{end}}
+</div>
+
+{{if $plan.Deletes}}
+<h2 style="margin-top: 16px;">Deletions</h2>
+{{range $plan.Deletes}}
+<div class="plan-file">
+    <span class="plan-action delete">delete</span>
+    {{.DestName}}:{{.RelPath}}
+</div>
+{{end}}
+{{end}}
+{{else}}
+<p class="muted">No plan available. Click "Dry Run" to generate one.</p>
+{{end}}
+{{end}}
+
+{{define "config-result"}}
+{{if .Error}}
+<div class="error-box">{{.Error}}</div>
+{{else}}
+<div class="success-box">Config saved and validated successfully.</div>
+{{end}}
+{{end}}
+
+{{define "log-entry"}}
+<div class="log-entry {{.Level}}">
+    <span class="log-time">{{.Time.Format "15:04:05"}}</span>{{.Message}}
+</div>
+{{end}}

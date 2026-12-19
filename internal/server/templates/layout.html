@@ -1,0 +1,141 @@
+{{define "layout"}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Moulinette</title>
+    <script src="https://unpkg.com/htmx.org@1.9.10"></script>
+    <style>
+        :root {
+            --bg: #1a1a2e;
+            --fg: #e0e0e0;
+            --accent: #4a9eff;
+            --success: #4caf50;
+            --warning: #ff9800;
+            --error: #f44336;
+            --border: #333;
+            --card: #16213e;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: var(--bg);
+            color: var(--fg);
+            line-height: 1.6;
+            padding: 20px;
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+        h1 { font-size: 1.5em; margin-bottom: 20px; color: var(--accent); }
+        h2 { font-size: 1.1em; margin: 20px 0 10px; color: var(--accent); }
+        .card {
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 16px;
+            margin-bottom: 16px;
+        }
+        .row { display: flex; gap: 16px; flex-wrap: wrap; }
+        .col { flex: 1; min-width: 300px; }
+        button {
+            background: var(--accent);
+            color: white;
+            border: none;
+            padding: 8px 16px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 14px;
+            margin-right: 8px;
+        }
+        button:hover { opacity: 0.9; }
+        button:disabled { opacity: 0.5; cursor: not-allowed; }
+        button.secondary { background: var(--border); }
+        button.danger { background: var(--error); }
+        .status {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 4px;
+            font-size: 12px;
+            font-weight: bold;
+            text-transform: uppercase;
+        }
+        .status.online, .status.done { background: var(--success); color: white; }
+        .status.offline, .status.error { background: var(--error); color: white; }
+        .status.running, .status.planning { background: var(--warning); color: black; }
+        .status.idle { background: var(--border); color: var(--fg); }
+        table { width: 100%; border-collapse: collapse; font-size: 14px; }
+        th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--border); }
+        th { color: var(--accent); font-weight: 600; }
+        .log-container {
+            background: #0d0d1a;
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            padding: 12px;
+            font-family: 'SF Mono', 'Fira Code', monospace;
+            font-size: 12px;
+            max-height: 300px;
+            overflow-y: auto;
+        }
+        .log-entry { padding: 2px 0; }
+        .log-entry.error { color: var(--error); }
+        .log-entry.warn { color: var(--warning); }
+        .log-entry.info { color: var(--fg); }
+        .log-time { color: #666; margin-right: 8px; }
+        textarea {
+            width: 100%;
+            min-height: 400px;
+            background: #0d0d1a;
+            color: var(--fg);
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            padding: 12px;
+            font-family: 'SF Mono', 'Fira Code', monospace;
+            font-size: 13px;
+            resize: vertical;
+        }
+        .error-box {
+            background: rgba(244, 67, 54, 0.1);
+            border: 1px solid var(--error);
+            border-radius: 4px;
+            padding: 12px;
+            margin-top: 8px;
+            color: var(--error);
+            font-size: 13px;
+            white-space: pre-wrap;
+        }
+        .success-box {
+            background: rgba(76, 175, 80, 0.1);
+            border: 1px solid var(--success);
+            border-radius: 4px;
+            padding: 12px;
+            margin-top: 8px;
+            color: var(--success);
+            font-size: 13px;
+        }
+        .badge {
+            display: inline-block;
+            padding: 1px 6px;
+            border-radius: 3px;
+            font-size: 11px;
+            background: var(--border);
+            margin-left: 4px;
+        }
+        .badge.lut { background: #6b4fa0; }
+        .badge.denoise { background: #2d6a4f; }
+        .muted { color: #888; font-size: 13px; }
+        .plan-file { padding: 4px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+        .plan-file:last-child { border-bottom: none; }
+        .plan-action { display: inline-block; width: 80px; font-weight: bold; }
+        .plan-action.transcode { color: var(--accent); }
+        .plan-action.delete { color: var(--error); }
+        .plan-action.skip { color: #888; }
+        .plan-action.error { color: var(--error); }
+    </style>
+</head>
+<body>
+    <h1>Moulinette</h1>
+    {{template "content" .}}
+</body>
+</html>
+{{end}}

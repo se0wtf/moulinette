@@ -16,6 +16,7 @@ import (
 
 	"github.com/se0wtf/moulinette/internal/config"
 	"github.com/se0wtf/moulinette/internal/metadata"
+	"github.com/se0wtf/moulinette/internal/server"
 	"github.com/se0wtf/moulinette/internal/sync"
 	"github.com/se0wtf/moulinette/internal/transcode"
 )
@@ -49,8 +50,28 @@ func main() {
 	}
 
 	if *serve {
-		fmt.Fprintln(os.Stderr, "error: -serve is not yet implemented (Phase 4)")
-		os.Exit(1)
+		bind := cfg.Settings.WebBind
+		if bind == "" {
+			bind = "127.0.0.1"
+		}
+		port := cfg.Settings.WebPort
+		if port == 0 {
+			port = 8080
+		}
+
+		state := server.NewState(cfg, *configPath)
+		srv, err := server.NewServer(state, bind, port)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			os.Exit(1)
+		}
+
+		fmt.Printf("moulinette web UI: http://%s:%d\n", bind, port)
+		if err := srv.Start(); err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			os.Exit(1)
+		}
+		return
 	}
 
 	// Subcommand handling.
