@@ -85,19 +85,23 @@ fi
 echo "=== Camera Model / Color Mode Survey ==="
 echo ""
 
-# Group by camera, then by color mode.
-# Use a simple two-pass approach compatible with mawk (no nested arrays).
-# Pass 1: extract unique camera names
-cameras=$(cut -f1 "$RAW_FILE" | sort -u)
-
-for camera in $cameras; do
-  echo "  $camera"
-  # Pass 2: for this camera, extract unique color modes
-  grep -F "$camera"	"$RAW_FILE" | cut -f2 | sort -u | while IFS= read -r color; do
-    echo "    - $color"
-  done
-  echo ""
-done
+# Group by camera (field 1), then list unique color modes (field 2).
+# Sort first so consecutive lines share camera/color, then collapse runs
+# with awk. Tab-delimited fields preserve spaces in camera names.
+# Compatible with mawk (no nested arrays, no asorti).
+sort -t"$(printf '\t')" -k1,1 -k2,2 "$RAW_FILE" | awk -F'\t' '
+  $1 != prev_camera {
+    if (prev_camera != "") printf "\n"
+    printf "  %s\n", $1
+    prev_camera = $1
+    prev_color = ""
+  }
+  $2 != prev_color {
+    printf "    - %s\n", $2
+    prev_color = $2
+  }
+  END { if (prev_camera != "") printf "\n" }
+'
 
 echo "=== File Counts ==="
 echo ""
