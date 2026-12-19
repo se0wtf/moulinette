@@ -12,10 +12,12 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/se0wtf/moulinette/internal/config"
 	"github.com/se0wtf/moulinette/internal/metadata"
 	"github.com/se0wtf/moulinette/internal/sync"
+	"github.com/se0wtf/moulinette/internal/transcode"
 )
 
 func main() {
@@ -85,9 +87,56 @@ func runSync(cfg *config.Config, dryRun bool) {
 
 	printPlan(plan, dryRun)
 
-	if !dryRun {
-		fmt.Fprintln(os.Stderr, "error: sync execution is not yet implemented (Phase 3)")
+	if dryRun {
+		return
+	}
+
+	// Execute the plan.
+	fmt.Println()
+	fmt.Println("=== Executing ===")
+	fmt.Println()
+
+	executor := transcode.NewExecutor(cfg)
+	executor.OnTranscodeStart = func(file string) {
+		fmt.Printf("  [start]    %s\n", file)
+	}
+	executor.OnTranscodeDone = func(file string, duration time.Duration, err error) {
+		if err != nil {
+			fmt.Printf("  [fail]     %s (%v)\n", file, err)
+		} else {
+			fmt.Printf("  [done]     %s (%s)\n", file, duration.Round(time.Millisecond))
+		}
+	}
+	executor.OnDelete = func(path string) {
+		fmt.Printf("  [delete]   %s\n", path)
+	}
+	executor.OnLog = func(msg string) {
+		fmt.Printf("  [log]      %s\n", msg)
+	}
+
+	// Clean up stale temp files before starting.
+	for _, dest := range cfg.Destinations {
+		destPath := cfg.ResolvePath(dest.Path)
+		executor.CleanupTempFiles(destPath)
+	}
+
+	result, err := executor.Execute(plan, false)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
+	}
+
+	fmt.Println()
+	fmt.Printf("=== Result ===\n")
+	fmt.Printf("  Transcoded: %d\n", result.Transcoded)
+	fmt.Printf("  Failed:     %d\n", result.Failed)
+	fmt.Printf("  Deleted:    %d\n", result.Deleted)
+	fmt.Printf("  Skipped:    %d\n", result.Skipped)
+	if len(result.Errors) > 0 {
+		fmt.Printf("\nErrors:\n")
+		for _, e := range result.Errors {
+			fmt.Printf("  ! %s\n", e)
+		}
 	}
 }
 
