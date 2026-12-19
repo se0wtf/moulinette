@@ -17,11 +17,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     perl \
     && rm -rf /var/lib/apt/lists/*
 
-# Install latest ExifTool from exiftool.org (not apt — Bookworm ships 12.57,
+# Install latest ExifTool from SourceForge (not apt — Bookworm ships 12.57,
 # but DJI djmd protobuf decoding requires 13.05+)
-RUN curl -fsSL https://exiftool.org/Image-ExifTool-13.25.tar.gz \
+# Note: exiftool.org download links redirect to SourceForge as of 2025.
+RUN curl -fsSL "https://sourceforge.net/projects/exiftool/files/Image-ExifTool-13.69.tar.gz/download" \
     | tar xz -C /opt \
-    && ln -s /opt/Image-ExifTool-13.25/exiftool /usr/local/bin/exiftool
+    && ln -s /opt/Image-ExifTool-13.69/exiftool /usr/local/bin/exiftool
 
 COPY --from=builder /build/moulinette /usr/local/bin/moulinette
 

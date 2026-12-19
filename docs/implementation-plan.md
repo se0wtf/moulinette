@@ -187,7 +187,7 @@ Phase 5: Docker & Deploy     → ADR 0009, 0010
 
 ### Tasks
 
-1. Verify Dockerfile builds (multi-stage, ExifTool 13.25)
+1. Verify Dockerfile builds (multi-stage, ExifTool 13.69+)
 2. Verify docker-compose.yml deploys correctly
 3. End-to-end test: real source library → real destinations
 4. SSHFS mount test: laptop online/offline scenarios
@@ -198,7 +198,7 @@ Phase 5: Docker & Deploy     → ADR 0009, 0010
 
 - [ ] `docker build .` succeeds
 - [ ] `docker compose up -d` starts container
-- [ ] Container has ffmpeg, ffprobe, exiftool 13.25+ available
+- [ ] Container has ffmpeg, ffprobe, exiftool 13.69+ available
 - [ ] `docker exec moulinette exiftool -ver` returns 13.05+
 - [ ] Web UI accessible via SSH tunnel (`ssh -L 8080:127.0.0.1:8080`)
 - [ ] Source library mounted read-only inside container
