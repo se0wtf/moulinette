@@ -1,0 +1,35 @@
+services:
+  moulinette:
+    build: .
+    container_name: moulinette
+    restart: unless-stopped
+    ports:
+      # Bind to localhost only — access via SSH tunnel or reverse proxy.
+      # Change to "8080:8080" to expose on LAN (no auth — use with caution).
+      - "127.0.0.1:8080:8080"
+    volumes:
+      # Source library (read-only)
+      - /mnt/nas/raw-library:/source:ro
+      # Destination libraries
+      - /mnt/nas/immich-library:/dest/immich
+      # SSHFS mount on the HOST — not inside the container.
+      # Mount the laptop's Resolve proxy dir on the host first:
+      #   sshfs -o allow_other user@laptop:/path/to/resolve /mnt/sshfs/resolve
+      # After host-side mount changes, restart the container:
+      #   docker compose restart
+      - /mnt/sshfs/resolve:/dest/resolve
+      # Configuration and LUTs
+      - ./config:/config
+      # Temp files use sibling temp files in destination directories.
+      # No separate /data volume needed — avoids EXDEV rename issues.
+    deploy:
+      resources:
+        limits:
+          cpus: "4"
+          memory: 8G
+          pids: 256
+        reservations:
+          cpus: "1"
+          memory: 2G
+    environment:
+      - TZ=Europe/Paris
