@@ -10,6 +10,8 @@ A video library transcoding pipeline. Mirrors a source library of camera footage
 
 ## Quick start
 
+See [`docs/deployment.md`](docs/deployment.md) for the full deployment guide.
+
 ```bash
 # 1. Survey your camera library to build the rule matrix
 ./scripts/survey-cameras.sh /path/to/source/library
@@ -20,16 +22,12 @@ touch /path/to/source/library/.moulinette-source
 
 # 3. Copy and edit the config
 cp moulinette.yaml.example config/moulinette.yaml
-# Edit paths, camera models, LUTs
 
-# 4. For SSHFS destinations: mount on the HOST first
-#    sshfs -o allow_other user@laptop:/path/to/resolve /mnt/sshfs/resolve
+# 4. Deploy with Docker
+docker compose up -d --build
 
-# 5. Deploy with Docker
-docker compose up -d
-
-# 6. Access the web UI
-# Via SSH tunnel: ssh -L 8080:127.0.0.1:8080 user@nas
+# 5. Access the web UI via SSH tunnel
+ssh -L 8080:127.0.0.1:8080 user@nas
 # Then open http://localhost:8080
 ```
 

@@ -3,9 +3,9 @@
 // Usage:
 //
 //	moulinette -config <path> -validate          # validate config and exit
-//	moulinette -config <path> -serve             # start web UI (Phase 4)
-//	moulinette -config <path> sync --dry-run     # print sync plan (Phase 2)
-//	moulinette -config <path> sync               # execute sync (Phase 3)
+//	moulinette -config <path> -serve             # start web UI
+//	moulinette -config <path> sync --dry-run     # print sync plan
+//	moulinette -config <path> sync               # execute sync
 package main
 
 import (
@@ -24,7 +24,7 @@ import (
 func main() {
 	configPath := flag.String("config", "", "path to YAML config file (required)")
 	validate := flag.Bool("validate", false, "validate config and exit")
-	serve := flag.Bool("serve", false, "start the web server (Phase 4, not yet implemented)")
+	serve := flag.Bool("serve", false, "start the web server")
 	flag.Parse()
 
 	if *configPath == "" {
