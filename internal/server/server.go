@@ -73,6 +73,12 @@ func loadTemplates() (*template.Template, error) {
 		"mul": func(a, b int) int {
 			return a * b
 		},
+		"percent": func(done, total int) float64 {
+			if total == 0 {
+				return 0
+			}
+			return float64(done) / float64(total)
+		},
 		"formatBytes": formatBytes,
 		"formatDuration": formatDuration,
 	}

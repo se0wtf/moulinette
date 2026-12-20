@@ -9,13 +9,11 @@
 {{if $p.FilesTotal}}
 <div class="progress-wrapper">
     <div class="progress-header">
-        <span class="progress-file">{{if $p.CurrentFile}}{{$p.CurrentFile}}{{else}}Preparing...{{end}}</span>
+        <span class="progress-file">{{if $p.CurrentFile}}{{$p.CurrentFile}}{{else}}Preparing…{{end}}</span>
         <span class="progress-stats">{{$p.FilesDone}} / {{$p.FilesTotal}} files</span>
     </div>
     <div class="progress-bar-bg">
-        {{$pct := 0}}
-        {{if $p.FilesTotal}}{{$pct = div (mul $p.FilesDone 100) $p.FilesTotal}}{{end}}
-        <div class="progress-bar-fill" style="width: {{$pct}}%"></div>
+        <div class="progress-bar-fill" style="transform: scaleX({{percent $p.FilesDone $p.FilesTotal}})"></div>
     </div>
     <div class="progress-eta">
         <span>
@@ -23,8 +21,8 @@
             {{formatBytes $p.BytesDone}} / {{formatBytes $p.BytesTotal}}
         </span>
         <span>
-            {{if gt $p.ETASeconds 0}}ETA: {{formatDuration $p.ETASeconds}}{{end}}
-            {{if gt $p.ElapsedSeconds 0}} · Elapsed: {{formatDuration $p.ElapsedSeconds}}{{end}}
+            {{if gt $p.ETASeconds 0}}ETA {{formatDuration $p.ETASeconds}}{{end}}
+            {{if gt $p.ElapsedSeconds 0}} · {{formatDuration $p.ElapsedSeconds}} elapsed{{end}}
         </span>
     </div>
 </div>
@@ -32,11 +30,11 @@
 {{end}}
 
 {{if not .LastSyncAt.IsZero}}
-<p class="muted" style="margin-top: 8px;">Last sync: {{.LastSyncAt.Format "2006-01-02 15:04:05"}}</p>
+<p class="muted" style="margin-top: 8px;">Last sync {{.LastSyncAt.Format "2006-01-02 15:04:05"}}</p>
 {{end}}
 {{with .LastResult}}
 <p class="muted">
-    Last result: <span style="color: var(--success);">{{.Transcoded}} transcoded</span>{{if .Failed}}, <span style="color: var(--error);">{{.Failed}} failed</span>{{end}}{{if .Deleted}}, {{.Deleted}} deleted{{end}}
+    Last result: <span class="text-success">{{.Transcoded}} transcoded</span>{{if .Failed}}, <span class="text-error">{{.Failed}} failed</span>{{end}}{{if .Deleted}}, {{.Deleted}} deleted{{end}}
 </p>
 {{end}}
 {{end}}
@@ -56,7 +54,7 @@
                 <span class="status {{.Status}}">{{.Status}}</span>
                 {{if .Reason}}<div class="muted" style="font-size: 11px; margin-top: 4px;">{{.Reason}}</div>{{end}}
             </td>
-            <td class="muted" style="font-family: monospace; font-size: 12px;">{{.Path}}</td>
+            <td class="muted mono">{{.Path}}</td>
         </tr>
         {{end}}
     </tbody>
@@ -75,7 +73,7 @@
     <tbody>
         {{range .History}}
         <tr>
-            <td style="font-family: monospace; font-size: 12px;">{{.File}}</td>
+            <td class="mono">{{.File}}</td>
             <td>{{.DestName}}</td>
             <td class="muted">{{.Duration.Round 1000000}}</td>
             <td>
@@ -99,10 +97,10 @@
 {{if .Plan}}
 {{$plan := .Plan}}
 <p style="margin-bottom: 12px;">
-    <strong style="color: var(--accent);">{{$plan.TranscodeCount}}</strong> to transcode,
-    <strong style="color: var(--error);">{{len $plan.Deletes}}</strong> to delete,
-    <strong style="color: var(--error);">{{$plan.ErrorCount}}</strong> errors
-    {{if $plan.MassDeleteRequired}}<span class="status error">MASS DELETE</span>{{end}}
+    <strong class="text-accent">{{$plan.TranscodeCount}}</strong> to transcode,
+    <strong class="text-error">{{len $plan.Deletes}}</strong> to delete,
+    <strong class="text-error">{{$plan.ErrorCount}}</strong> errors
+    {{if $plan.MassDeleteRequired}}<span class="status error">Mass delete</span>{{end}}
 </p>
 
 {{if $plan.Warnings}}
@@ -113,12 +111,12 @@
 {{end}}
 
 {{if $plan.FilePlans}}
-<div style="margin-top: 12px; max-height: 400px; overflow-y: auto;">
+<div class="plan-list">
     {{range $plan.FilePlans}}
     <div class="plan-file">
         <span class="plan-action {{.Action}}">{{.Action}}</span>
-        <span style="font-family: monospace; font-size: 12px;">{{.SourceRel}}</span>
-        → {{.DestName}}:<span style="font-family: monospace; font-size: 12px;">{{.OutputRel}}</span>
+        <span class="mono">{{.SourceRel}}</span>
+        → {{.DestName}}:<span class="mono">{{.OutputRel}}</span>
         {{if .RuleName}}<span class="badge">{{.RuleName}}</span>{{end}}
         {{if .Params.ApplyLUT}}<span class="badge lut">LUT</span>{{end}}
         {{if .Params.ApplyDenoise}}<span class="badge denoise">denoise</span>{{end}}
@@ -130,11 +128,11 @@
 
 {{if $plan.Deletes}}
 <h2 style="margin-top: 16px;">Deletions</h2>
-<div style="max-height: 200px; overflow-y: auto;">
+<div class="plan-list plan-list-sm">
 {{range $plan.Deletes}}
 <div class="plan-file">
     <span class="plan-action delete">delete</span>
-    {{.DestName}}:<span style="font-family: monospace; font-size: 12px;">{{.RelPath}}</span>
+    {{.DestName}}:<span class="mono">{{.RelPath}}</span>
 </div>
 {{end}}
 </div>
