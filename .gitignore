@@ -40,3 +40,4 @@ go.work.sum
 .docker-web/
 moulinette-bin
 .gotmp/
+.vibe/
