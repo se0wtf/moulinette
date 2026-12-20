@@ -87,7 +87,7 @@ func TestScaleExpression(t *testing.T) {
 }
 
 func TestBuildArgs_Basic(t *testing.T) {
-	b := NewFFmpegBuilder("ffmpeg")
+	b := NewFFmpegBuilder("ffmpeg", "")
 	params := syncplan.ResolvedParams{
 		KeepFramerate: true,
 		KeepTimecode:  true,
@@ -133,7 +133,7 @@ func TestBuildArgs_Basic(t *testing.T) {
 }
 
 func TestBuildArgs_WithLUT(t *testing.T) {
-	b := NewFFmpegBuilder("ffmpeg")
+	b := NewFFmpegBuilder("ffmpeg", "")
 	params := syncplan.ResolvedParams{
 		Codec:      "hevc",
 		Resolution: "1080p",
@@ -155,7 +155,7 @@ func TestBuildArgs_WithLUT(t *testing.T) {
 }
 
 func TestBuildArgs_WithDenoise(t *testing.T) {
-	b := NewFFmpegBuilder("ffmpeg")
+	b := NewFFmpegBuilder("ffmpeg", "")
 	params := syncplan.ResolvedParams{
 		Codec:        "hevc",
 		Resolution:   "1080p",
@@ -174,7 +174,7 @@ func TestBuildArgs_WithDenoise(t *testing.T) {
 }
 
 func TestBuildArgs_NoFrameRatePreservation(t *testing.T) {
-	b := NewFFmpegBuilder("ffmpeg")
+	b := NewFFmpegBuilder("ffmpeg", "")
 	params := syncplan.ResolvedParams{
 		KeepFramerate: false,
 		Codec:         "hevc",
@@ -197,7 +197,7 @@ func TestBuildArgs_NoFrameRatePreservation(t *testing.T) {
 }
 
 func TestBuildArgs_NoTimecodePreservation(t *testing.T) {
-	b := NewFFmpegBuilder("ffmpeg")
+	b := NewFFmpegBuilder("ffmpeg", "")
 	params := syncplan.ResolvedParams{
 		KeepTimecode: false,
 		Codec:        "hevc",
@@ -220,7 +220,7 @@ func TestBuildArgs_NoTimecodePreservation(t *testing.T) {
 }
 
 func TestBuildArgs_H264(t *testing.T) {
-	b := NewFFmpegBuilder("ffmpeg")
+	b := NewFFmpegBuilder("ffmpeg", "")
 	params := syncplan.ResolvedParams{
 		Codec: "h264",
 		CRF:   20,

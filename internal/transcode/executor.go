@@ -2,7 +2,9 @@ package transcode
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,42 +19,48 @@ import (
 // Files with this prefix are excluded from reconciliation scans.
 const TempFilePrefix = ".moulinette-tmp-"
 
+// maxErrorOutputBytes is the max ffmpeg stderr captured in error messages.
+const maxErrorOutputBytes = 4096
+
 // ProgressInfo describes the current state of a sync execution.
 type ProgressInfo struct {
-	Phase         string    // "planning", "transcoding", "deleting", "done"
-	CurrentFile   string    // relative path of file being transcoded
-	FilesTotal    int       // total files to transcode
-	FilesDone     int       // files completed (success + failed)
-	FilesFailed   int       // files that failed
-	BytesTotal    int64     // total source bytes across all files
-	BytesDone     int64     // source bytes completed
-	CurrentBytes  int64     // bytes written for current file
-	CurrentSize   int64     // expected size of current file (source size)
-	ElapsedSeconds float64  // seconds since execution started
-	ETASeconds    float64   // estimated seconds remaining (-1 if unknown)
+	Phase          string  // "planning", "transcoding", "deleting", "done"
+	CurrentFile    string  // relative path of file being transcoded
+	FilesTotal     int     // total unique transcode jobs
+	FilesDone      int     // jobs completed (success + failed)
+	FilesFailed    int     // jobs that failed
+	CopiesTotal    int     // total file copies (dedup destinations)
+	CopiesDone     int     // copies completed
+	BytesTotal     int64   // total source bytes across unique jobs
+	BytesDone      int64   // source bytes completed
+	ElapsedSeconds float64 // seconds since execution started
+	ETASeconds     float64 // estimated seconds remaining (-1 if unknown)
+	TranscodeRate  float64 // rolling average: source bytes per second
 }
 
 // Executor executes a sync plan: transcodes files, deletes orphans,
 // creates directories. Handles concurrency, atomic writes, and errors.
 type Executor struct {
-	cfg      *config.Config
-	prober   *Prober
-	builder  *FFmpegBuilder
-	maxConc  int
+	cfg          *config.Config
+	prober       *Prober
+	builder      *FFmpegBuilder
+	maxConc      int
 	writeTimeout time.Duration
 
 	// Callbacks for progress reporting.
 	OnTranscodeStart func(file string)
 	OnTranscodeDone  func(file string, duration time.Duration, err error)
+	OnCopy           func(src, dst string)
 	OnDelete         func(path string)
 	OnLog            func(msg string)
 	OnProgress       func(ProgressInfo)
 
 	// Internal progress tracking.
-	mu          sync.Mutex
-	progress    ProgressInfo
-	startTime   time.Time
-	fileSizes   map[string]int64 // sourceRel -> source file size
+	mu           sync.Mutex
+	progress     ProgressInfo
+	startTime    time.Time
+	fileSizes    map[string]int64   // sourceRel -> source file size
+	rateSamples  []float64           // rolling transcode rate samples (bytes/sec)
 }
 
 // NewExecutor creates an Executor from the config.
@@ -70,23 +78,98 @@ func NewExecutor(cfg *config.Config) *Executor {
 	return &Executor{
 		cfg:          cfg,
 		prober:       NewProber(""),
-		builder:      NewFFmpegBuilder(""),
+		builder:      NewFFmpegBuilder("", cfg.Settings.HardwareAccel),
 		maxConc:      maxConc,
 		writeTimeout: writeTimeout,
 		OnLog:        func(msg string) {},
+		OnCopy:       func(src, dst string) {},
 		OnProgress:   func(ProgressInfo) {},
 		fileSizes:    make(map[string]int64),
+		rateSamples:  make([]float64, 0, 20),
 	}
 }
 
 // ExecuteResult summarizes what happened during execution.
 type ExecuteResult struct {
 	Transcoded  int
+	Copied      int
 	Failed      int
 	Deleted     int
 	Skipped     int
 	Errors      []string
 	Durations   map[string]time.Duration
+}
+
+// transcodeJob groups file plans that share identical encoding parameters.
+// All plans in a group produce byte-identical output — transcode once, copy to the rest.
+type transcodeJob struct {
+	sourceRel  string
+	sourceAbs  string
+	paramsHash string
+	params     syncplan.ResolvedParams
+	outputs    []jobOutput // destinations to write to
+}
+
+type jobOutput struct {
+	destName   string
+	outputRel  string
+	outputPath string // absolute, resolved at execution time
+}
+
+// paramsHash computes a stable hash of the encoding-relevant params.
+func paramsHash(p syncplan.ResolvedParams) string {
+	h := sha256.New()
+	fmt.Fprintf(h, "%s|%s|%d|%s|%s|%t|%t|%t|%s|%t",
+		p.Codec, p.Resolution, p.CRF, p.Audio, p.Container,
+		p.KeepFramerate, p.KeepAspectRatio, p.KeepTimecode,
+		p.ApplyLUT, p.ApplyDenoise)
+	return fmt.Sprintf("%x", h.Sum(nil))[:16]
+}
+
+// groupJobs deduplicates transcode plans by (source file, params hash).
+// Plans with identical source + params produce identical output — one transcode, N copies.
+func groupJobs(plans []syncplan.FilePlan, cfg *config.Config) []transcodeJob {
+	groups := make(map[string]*transcodeJob)
+	var order []string
+
+	for _, fp := range plans {
+		h := paramsHash(fp.Params)
+		key := fp.SourceAbs + ":" + h
+
+		dest := cfg.DestinationByName(fp.DestName)
+		if dest == nil {
+			continue
+		}
+		destPath := cfg.ResolvePath(dest.Path)
+		outputPath := filepath.Join(destPath, fp.OutputRel)
+
+		if g, ok := groups[key]; ok {
+			g.outputs = append(g.outputs, jobOutput{
+				destName:   fp.DestName,
+				outputRel:  fp.OutputRel,
+				outputPath: outputPath,
+			})
+		} else {
+			groups[key] = &transcodeJob{
+				sourceRel:  fp.SourceRel,
+				sourceAbs:  fp.SourceAbs,
+				paramsHash: h,
+				params:     fp.Params,
+				outputs: []jobOutput{{
+					destName:   fp.DestName,
+					outputRel:  fp.OutputRel,
+					outputPath: outputPath,
+				}},
+			}
+			order = append(order, key)
+		}
+	}
+
+	jobs := make([]transcodeJob, 0, len(order))
+	for _, key := range order {
+		jobs = append(jobs, *groups[key])
+	}
+	return jobs
 }
 
 // Execute runs the sync plan. Respects dry-run (plan only, no changes).
@@ -103,34 +186,48 @@ func (e *Executor) Execute(plan *syncplan.SyncPlan, dryRun bool) (*ExecuteResult
 	// Initialize progress tracking.
 	e.mu.Lock()
 	e.startTime = time.Now()
-	e.progress = ProgressInfo{Phase: "transcoding"}
+	e.progress = ProgressInfo{Phase: "transcoding", ETASeconds: -1}
 	e.mu.Unlock()
 
 	sourcePath := e.cfg.ResolvePath(e.cfg.Source.Path)
 
-	// Collect file sizes for progress reporting.
+	// Group transcode plans by (source, params) for dedup.
 	transcodePlans := filterByAction(plan.FilePlans, syncplan.ActionTranscode)
+	jobs := groupJobs(transcodePlans, e.cfg)
+
+	// Collect file sizes and count total copies.
 	var totalBytes int64
-	for _, fp := range transcodePlans {
-		if info, err := os.Stat(fp.SourceAbs); err == nil {
-			e.fileSizes[fp.SourceRel] = info.Size()
+	totalCopies := 0
+	for _, job := range jobs {
+		if info, err := os.Stat(job.sourceAbs); err == nil {
+			e.fileSizes[job.sourceRel] = info.Size()
 			totalBytes += info.Size()
 		}
+		totalCopies += len(job.outputs) - 1 // first output is the transcode, rest are copies
 	}
 
 	e.mu.Lock()
-	e.progress.FilesTotal = len(transcodePlans)
+	e.progress.FilesTotal = len(jobs)
 	e.progress.BytesTotal = totalBytes
+	e.progress.CopiesTotal = totalCopies
 	e.mu.Unlock()
 	e.reportProgress()
+
+	if hw := e.builder.HardwareAccel(); hw != "" {
+		e.OnLog(fmt.Sprintf("hardware acceleration: %s", hw))
+	}
+	if len(jobs) < len(transcodePlans) {
+		e.OnLog(fmt.Sprintf("dedup: %d transcodes → %d unique jobs (%d copies saved)",
+			len(transcodePlans), len(jobs), len(transcodePlans)-len(jobs)))
+	}
 
 	// 1. Create missing directories in destinations.
 	if err := e.createDirectories(plan, sourcePath); err != nil {
 		result.Errors = append(result.Errors, fmt.Sprintf("create directories: %v", err))
 	}
 
-	// 2. Execute transcodes with bounded concurrency.
-	if err := e.executeTranscodes(transcodePlans, sourcePath, result); err != nil {
+	// 2. Execute transcode jobs with bounded concurrency.
+	if err := e.executeJobs(jobs, result); err != nil {
 		result.Errors = append(result.Errors, fmt.Sprintf("transcode: %v", err))
 	}
 
@@ -158,12 +255,18 @@ func (e *Executor) reportProgress() {
 	info := e.progress
 	if !e.startTime.IsZero() {
 		info.ElapsedSeconds = time.Since(e.startTime).Seconds()
-		// Simple ETA: if we have done some bytes, estimate based on rate.
-		if info.BytesDone > 0 && info.BytesTotal > 0 {
-			rate := float64(info.BytesDone) / info.ElapsedSeconds
-			if rate > 0 {
+
+		// ETA based on rolling average transcode rate (source bytes / second).
+		if len(e.rateSamples) > 0 && info.BytesTotal > info.BytesDone {
+			var sum float64
+			for _, r := range e.rateSamples {
+				sum += r
+			}
+			avgRate := sum / float64(len(e.rateSamples))
+			info.TranscodeRate = avgRate
+			if avgRate > 0 {
 				remaining := float64(info.BytesTotal - info.BytesDone)
-				info.ETASeconds = remaining / rate
+				info.ETASeconds = remaining / avgRate
 			}
 		}
 	}
@@ -171,9 +274,23 @@ func (e *Executor) reportProgress() {
 	e.OnProgress(info)
 }
 
+// addRateSample records a completed job's transcode rate for ETA estimation.
+func (e *Executor) addRateSample(sourceBytes int64, duration time.Duration) {
+	if duration <= 0 || sourceBytes <= 0 {
+		return
+	}
+	rate := float64(sourceBytes) / duration.Seconds()
+	e.mu.Lock()
+	// Rolling window: keep last 20 samples.
+	if len(e.rateSamples) >= 20 {
+		e.rateSamples = e.rateSamples[1:]
+	}
+	e.rateSamples = append(e.rateSamples, rate)
+	e.mu.Unlock()
+}
+
 // createDirectories ensures the destination folder tree mirrors the source.
 func (e *Executor) createDirectories(plan *syncplan.SyncPlan, sourcePath string) error {
-	// Collect all unique directories from transcode plans.
 	dirs := make(map[string]map[string]bool) // destName -> set of rel dirs
 
 	for _, fp := range plan.FilePlans {
@@ -207,9 +324,10 @@ func (e *Executor) createDirectories(plan *syncplan.SyncPlan, sourcePath string)
 	return nil
 }
 
-// executeTranscodes runs transcode jobs with bounded concurrency.
-func (e *Executor) executeTranscodes(plans []syncplan.FilePlan, sourcePath string, result *ExecuteResult) error {
-	if len(plans) == 0 {
+// executeJobs runs deduplicated transcode jobs with bounded concurrency.
+// Each job transcodes once to the first output, then copies to remaining outputs.
+func (e *Executor) executeJobs(jobs []transcodeJob, result *ExecuteResult) error {
+	if len(jobs) == 0 {
 		return nil
 	}
 
@@ -217,71 +335,117 @@ func (e *Executor) executeTranscodes(plans []syncplan.FilePlan, sourcePath strin
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 
-	for _, fp := range plans {
+	for _, job := range jobs {
 		wg.Add(1)
 		sem <- struct{}{} // acquire
 
-		go func(fp syncplan.FilePlan) {
+		go func(job transcodeJob) {
 			defer wg.Done()
 			defer func() { <-sem }() // release
 
-			dest := e.cfg.DestinationByName(fp.DestName)
-			if dest == nil {
-				mu.Lock()
-				result.Failed++
-				result.Errors = append(result.Errors, fmt.Sprintf("%s: destination %q not found", fp.SourceRel, fp.DestName))
+			start := time.Now()
+
+			e.mu.Lock()
+			e.progress.CurrentFile = job.sourceRel
+			e.mu.Unlock()
+			e.reportProgress()
+
+			e.OnTranscodeStart(job.sourceRel)
+
+			// Transcode to the first output path.
+			primaryOutput := job.outputs[0]
+			err := e.transcodeOne(job.sourceAbs, primaryOutput.outputPath, job.params)
+
+			duration := time.Since(start)
+
+			mu.Lock()
+			if err != nil {
+				result.Failed += len(job.outputs)
+				result.Errors = append(result.Errors, fmt.Sprintf("%s: %v", job.sourceRel, err))
 				mu.Unlock()
+				e.OnTranscodeDone(job.sourceRel, duration, err)
+
 				e.mu.Lock()
 				e.progress.FilesDone++
 				e.progress.FilesFailed++
+				e.progress.CurrentFile = ""
 				e.mu.Unlock()
 				e.reportProgress()
 				return
 			}
 
-			destPath := e.cfg.ResolvePath(dest.Path)
-			outputPath := filepath.Join(destPath, fp.OutputRel)
-
-			start := time.Now()
-
-			e.mu.Lock()
-			e.progress.CurrentFile = fp.SourceRel
-			e.progress.CurrentSize = e.fileSizes[fp.SourceRel]
-			e.progress.CurrentBytes = 0
-			e.mu.Unlock()
-			e.reportProgress()
-
-			e.OnTranscodeStart(fp.SourceRel)
-
-			err := e.transcodeOne(fp.SourceAbs, outputPath, fp.Params)
-
-			duration := time.Since(start)
-			e.OnTranscodeDone(fp.SourceRel, duration, err)
-
-			mu.Lock()
-			if err != nil {
-				result.Failed++
-				result.Errors = append(result.Errors, fmt.Sprintf("%s: %v", fp.SourceRel, err))
-			} else {
-				result.Transcoded++
-				result.Durations[fp.SourceRel] = duration
-			}
+			result.Transcoded++
+			result.Durations[job.sourceRel] = duration
 			mu.Unlock()
+
+			e.OnTranscodeDone(job.sourceRel, duration, nil)
+			e.addRateSample(e.fileSizes[job.sourceRel], duration)
+
+			// Copy to remaining destinations.
+			for _, output := range job.outputs[1:] {
+				if err := e.copyFile(primaryOutput.outputPath, output.outputPath); err != nil {
+					mu.Lock()
+					result.Failed++
+					result.Errors = append(result.Errors, fmt.Sprintf("%s → %s: copy: %v", job.sourceRel, output.destName, err))
+					mu.Unlock()
+				} else {
+					mu.Lock()
+					result.Copied++
+					mu.Unlock()
+					e.OnCopy(primaryOutput.outputPath, output.outputPath)
+				}
+
+				e.mu.Lock()
+				e.progress.CopiesDone++
+				e.mu.Unlock()
+			}
 
 			e.mu.Lock()
 			e.progress.FilesDone++
-			if err != nil {
-				e.progress.FilesFailed++
-			} else {
-				e.progress.BytesDone += e.fileSizes[fp.SourceRel]
-			}
+			e.progress.BytesDone += e.fileSizes[job.sourceRel]
 			e.progress.CurrentFile = ""
 			e.mu.Unlock()
 			e.reportProgress()
-		}(fp)
+		}(job)
 	}
 
 	wg.Wait()
+	return nil
+}
+
+// copyFile copies a file from src to dst, creating parent directories.
+// Uses atomic write: copy to temp file, then rename.
+func (e *Executor) copyFile(src, dst string) error {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return fmt.Errorf("mkdir: %w", err)
+	}
+
+	tempPath := filepath.Join(filepath.Dir(dst), TempFilePrefix+filepath.Base(dst))
+	os.Remove(tempPath)
+
+	srcFile, err := os.Open(src)
+	if err != nil {
+		return fmt.Errorf("open src: %w", err)
+	}
+	defer srcFile.Close()
+
+	dstFile, err := os.OpenFile(tempPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		return fmt.Errorf("create dst: %w", err)
+	}
+
+	if _, err := io.Copy(dstFile, srcFile); err != nil {
+		dstFile.Close()
+		os.Remove(tempPath)
+		return fmt.Errorf("copy: %w", err)
+	}
+	dstFile.Close()
+
+	if err := os.Rename(tempPath, dst); err != nil {
+		os.Remove(tempPath)
+		return fmt.Errorf("rename: %w", err)
+	}
+
 	return nil
 }
 
@@ -423,10 +587,10 @@ func filterByAction(plans []syncplan.FilePlan, action syncplan.Action) []syncpla
 }
 
 func truncateOutput(output []byte) string {
-	const maxLen = 500
 	s := string(output)
-	if len(s) > maxLen {
-		return s[:maxLen] + "..."
+	if len(s) > maxErrorOutputBytes {
+		// Keep the tail — ffmpeg errors are at the end.
+		return "..." + s[len(s)-maxErrorOutputBytes:]
 	}
 	return s
 }

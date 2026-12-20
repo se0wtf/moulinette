@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -229,6 +230,9 @@ func (s *Server) runSync() {
 	executor.OnDelete = func(path string) {
 		s.state.Log("info", fmt.Sprintf("deleted: %s", path))
 	}
+	executor.OnCopy = func(src, dst string) {
+		s.state.Log("info", fmt.Sprintf("copied: %s → %s", filepath.Base(src), filepath.Dir(dst)))
+	}
 	executor.OnLog = func(msg string) {
 		s.state.Log("info", msg)
 	}
@@ -248,8 +252,8 @@ func (s *Server) runSync() {
 		return
 	}
 
-	s.state.Log("info", fmt.Sprintf("sync complete: %d transcoded, %d failed, %d deleted",
-		result.Transcoded, result.Failed, result.Deleted))
+	s.state.Log("info", fmt.Sprintf("sync complete: %d transcoded, %d copied, %d failed, %d deleted",
+		result.Transcoded, result.Copied, result.Failed, result.Deleted))
 	s.state.SetStatus(StatusDone, "")
 }
 

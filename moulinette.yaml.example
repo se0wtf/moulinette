@@ -13,6 +13,14 @@ settings:
   mass_delete_threshold: 10
   scan_timeout_seconds: 30
   write_timeout_seconds: 300
+  # GPU-accelerated encoding. Options:
+  #   "" (default) — CPU only (libx264/libx265)
+  #   "auto" — detect best available (nvenc > videotoolbox > vaapi > qsv)
+  #   "nvenc" — NVIDIA GPU
+  #   "vaapi" — Intel/AMD GPU on Linux (requires /dev/dri/renderD128)
+  #   "videotoolbox" — Apple Silicon / macOS
+  #   "qsv" — Intel Quick Sync
+  hardware_accel: ""
   # When true (default), videos that match no rule are skipped entirely.
   # Set to false to apply the default transcode to unmatched videos.
   transcode_only_matched: true
