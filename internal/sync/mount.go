@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/se0wtf/moulinette/internal/config"
@@ -26,25 +27,25 @@ func NewMountChecker() *MountChecker {
 
 // CheckDestination verifies a destination is available for sync.
 // Returns a DestStatus with Online=true or Online=false + Reason.
+//
+// For "normal" type destinations, missing directories are auto-created.
+// For "sshfs" type, we find the nearest existing ancestor path and verify
+// it's a fuse.sshfs mount — the full destination path may be a not-yet-created
+// subdirectory of the mount.
 func (m *MountChecker) CheckDestination(dest config.Destination, resolvedPath string) DestStatus {
 	status := DestStatus{Name: dest.Name}
 
-	// Both types: path must exist and be a directory.
-	info, err := os.Stat(resolvedPath)
+	// Find the nearest existing ancestor for mount verification.
+	existingPath, err := findNearestExisting(resolvedPath)
 	if err != nil {
 		status.Online = false
 		status.Reason = fmt.Sprintf("path not accessible: %v", err)
 		return status
 	}
-	if !info.IsDir() {
-		status.Online = false
-		status.Reason = "path is not a directory"
-		return status
-	}
 
-	// sshfs: verify it's actually a fuse.sshfs mount, not just a directory.
+	// sshfs: verify the nearest existing ancestor is a fuse.sshfs mount.
 	if dest.Type == "sshfs" {
-		mounted, fsType, err := m.findMount(resolvedPath)
+		mounted, fsType, err := m.findMount(existingPath)
 		if err != nil {
 			status.Online = false
 			status.Reason = fmt.Sprintf("mount check failed: %v", err)
@@ -62,8 +63,40 @@ func (m *MountChecker) CheckDestination(dest config.Destination, resolvedPath st
 		}
 	}
 
+	// Auto-create the full destination path if it doesn't exist yet.
+	if existingPath != resolvedPath {
+		if err := os.MkdirAll(resolvedPath, 0o755); err != nil {
+			status.Online = false
+			status.Reason = fmt.Sprintf("cannot create directory: %v", err)
+			return status
+		}
+	}
+
 	status.Online = true
 	return status
+}
+
+// findNearestExisting walks up the directory tree until it finds an
+// existing path. Returns the nearest existing ancestor path.
+func findNearestExisting(path string) (string, error) {
+	cleaned := filepath.Clean(path)
+	for {
+		info, err := os.Stat(cleaned)
+		if err == nil {
+			if !info.IsDir() {
+				return "", fmt.Errorf("%s exists but is not a directory", cleaned)
+			}
+			return cleaned, nil
+		}
+		if !os.IsNotExist(err) {
+			return "", err
+		}
+		parent := filepath.Dir(cleaned)
+		if parent == cleaned {
+			return "", fmt.Errorf("no existing ancestor found for %s", path)
+		}
+		cleaned = parent
+	}
 }
 
 // findMount looks up a path in the mount info file.

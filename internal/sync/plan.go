@@ -43,10 +43,23 @@ func (p *Planner) BuildPlan() (*SyncPlan, error) {
 
 	sourcePath := p.cfg.ResolvePath(p.cfg.Source.Path)
 
-	// 1. Verify source marker exists (ADR 0006).
+	// 1. Verify source directory exists and ensure marker file (ADR 0006).
+	// If the source directory exists but the marker is missing, create it.
+	// If the directory itself doesn't exist, the source is not mounted.
+	sourceInfo, err := os.Stat(sourcePath)
+	if err != nil {
+		return nil, fmt.Errorf("source path %s not accessible — is the source library mounted? (%v)", sourcePath, err)
+	}
+	if !sourceInfo.IsDir() {
+		return nil, fmt.Errorf("source path %s is not a directory", sourcePath)
+	}
+
 	markerPath := filepath.Join(sourcePath, SourceMarkerFile)
 	if _, err := os.Stat(markerPath); err != nil {
-		return nil, fmt.Errorf("source marker %s not found — is the source library mounted?", markerPath)
+		// Marker missing but directory exists — auto-create it.
+		if err := os.WriteFile(markerPath, []byte("moulinette source marker\n"), 0o644); err != nil {
+			return nil, fmt.Errorf("source marker %s missing and cannot be created: %v", markerPath, err)
+		}
 	}
 
 	// 2. Scan source library.

@@ -73,6 +73,7 @@ type State struct {
 	currentPlan *syncplan.SyncPlan
 	lastResult  *transcode.ExecuteResult
 	lastSyncAt  time.Time
+	progress    transcode.ProgressInfo
 
 	// Log buffer (ring buffer, max 500 entries).
 	logs    []LogEntry
@@ -163,6 +164,20 @@ func (s *State) LastSyncAt() time.Time {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.lastSyncAt
+}
+
+// Progress returns the current sync progress.
+func (s *State) Progress() transcode.ProgressInfo {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.progress
+}
+
+// SetProgress updates the current sync progress.
+func (s *State) SetProgress(p transcode.ProgressInfo) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.progress = p
 }
 
 // Log adds a log entry and broadcasts to SSE subscribers.
