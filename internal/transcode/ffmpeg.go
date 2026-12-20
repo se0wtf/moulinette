@@ -2,6 +2,7 @@ package transcode
 
 import (
 	"fmt"
+	"os/exec"
 	"strings"
 
 	"github.com/se0wtf/moulinette/internal/sync"
@@ -9,16 +10,76 @@ import (
 
 // FFmpegBuilder constructs ffmpeg command arguments from resolved params.
 type FFmpegBuilder struct {
-	binary string
+	binary      string
+	hwAccel     string
+	hwEncoderH264 string
+	hwEncoderH265 string
 }
 
 // NewFFmpegBuilder returns a builder using the given binary path.
-func NewFFmpegBuilder(binary string) *FFmpegBuilder {
+// hwAccel can be "", "auto", "nvenc", "vaapi", "videotoolbox", or "qsv".
+func NewFFmpegBuilder(binary, hwAccel string) *FFmpegBuilder {
 	if binary == "" {
 		binary = "ffmpeg"
 	}
-	return &FFmpegBuilder{binary: binary}
+	b := &FFmpegBuilder{binary: binary, hwAccel: hwAccel}
+	if hwAccel == "auto" {
+		b.hwAccel = detectHardwareAccel(binary)
+	}
+	b.selectEncoders()
+	return b
 }
+
+// detectHardwareAccel probes ffmpeg for available hardware encoders.
+func detectHardwareAccel(binary string) string {
+	out, err := exec.Command(binary, "-hide_banner", "-encoders").Output()
+	if err != nil {
+		return ""
+	}
+	s := string(out)
+	// Prefer in order: NVENC (NVIDIA), VideoToolbox (macOS), VAAPI (Intel/AMD Linux), QSV (Intel).
+	if strings.Contains(s, "h264_nvenc") || strings.Contains(s, "hevc_nvenc") {
+		return "nvenc"
+	}
+	if strings.Contains(s, "h264_videotoolbox") || strings.Contains(s, "hevc_videotoolbox") {
+		return "videotoolbox"
+	}
+	if strings.Contains(s, "h264_vaapi") || strings.Contains(s, "hevc_vaapi") {
+		return "vaapi"
+	}
+	if strings.Contains(s, "h264_qsv") || strings.Contains(s, "hevc_qsv") {
+		return "qsv"
+	}
+	return ""
+}
+
+// selectEncoders picks the best encoder names for the configured hwAccel.
+func (b *FFmpegBuilder) selectEncoders() {
+	switch b.hwAccel {
+	case "nvenc":
+		b.hwEncoderH264 = "h264_nvenc"
+		b.hwEncoderH265 = "hevc_nvenc"
+	case "vaapi":
+		b.hwEncoderH264 = "h264_vaapi"
+		b.hwEncoderH265 = "hevc_vaapi"
+	case "videotoolbox":
+		b.hwEncoderH264 = "h264_videotoolbox"
+		b.hwEncoderH265 = "hevc_videotoolbox"
+	case "qsv":
+		b.hwEncoderH264 = "h264_qsv"
+		b.hwEncoderH265 = "hevc_qsv"
+	}
+}
+
+// HardwareAccel returns the active hardware acceleration mode.
+func (b *FFmpegBuilder) HardwareAccel() string {
+	return b.hwAccel
+}
+
+// maxPreservedFrameRate is the highest frame rate we pass via -r.
+// Above this, we let ffmpeg preserve timing naturally — some encoders
+// (notably libx265) reject extreme rates like 480fps.
+const maxPreservedFrameRate = 120.0
 
 // BuildArgs constructs the full ffmpeg argument list for a transcode job.
 //
@@ -31,12 +92,18 @@ func NewFFmpegBuilder(binary string) *FFmpegBuilder {
 // Metadata preservation:
 //   - -map_metadata 0: copy all global metadata
 //   - -timecode: preserve source timecode (when keep_timecode)
-//   - -r: preserve exact frame rate (when keep_framerate)
+//   - frame rate: preserved via -r for sane rates, natural passthrough above 120fps
 //   - -c:a copy: audio passthrough
 func (b *FFmpegBuilder) BuildArgs(input, output string, params sync.ResolvedParams, probe *ProbeResult) []string {
 	var args []string
 
 	args = append(args, "-y") // overwrite output
+
+	// Hardware acceleration: input-side decode + output-side encode.
+	if b.hwAccel == "vaapi" {
+		args = append(args, "-vaapi_device", "/dev/dri/renderD128")
+	}
+
 	args = append(args, "-i", input)
 
 	// Map first video stream and first audio stream (if present).
@@ -52,6 +119,11 @@ func (b *FFmpegBuilder) BuildArgs(input, output string, params sync.ResolvedPara
 	// Video filter chain.
 	var filters []string
 
+	// VAAPI requires upload to GPU surfaces before filtering.
+	if b.hwAccel == "vaapi" {
+		filters = append(filters, "format=nv12,hwupload")
+	}
+
 	// LUT filter (must come before scale for correct color space handling).
 	if params.ApplyLUT != "" {
 		filters = append(filters, fmt.Sprintf("lut3d=file='%s'", escapeFilterPath(params.ApplyLUT)))
@@ -66,39 +138,37 @@ func (b *FFmpegBuilder) BuildArgs(input, output string, params sync.ResolvedPara
 	if params.Resolution != "" {
 		scaleExpr := scaleExpression(params.Resolution, probe)
 		if scaleExpr != "" {
+			if b.hwAccel == "vaapi" {
+				// VAAPI scale operates on GPU surfaces.
+				scaleExpr = strings.Replace(scaleExpr, "scale=", "scale_vaapi=", 1)
+			}
 			filters = append(filters, scaleExpr)
 		}
 	}
 
 	// Ensure compatible pixel format.
-	filters = append(filters, "format=yuv420p")
+	if b.hwAccel == "vaapi" {
+		filters = append(filters, "format=nv12")
+	} else {
+		filters = append(filters, "format=yuv420p")
+	}
 
 	if len(filters) > 0 {
 		args = append(args, "-vf", strings.Join(filters, ","))
 	}
 
-	// Video codec.
-	switch params.Codec {
-	case "hevc", "h265":
-		args = append(args, "-c:v", "libx265")
-		args = append(args, "-preset", "medium")
-		args = append(args, "-crf", fmt.Sprintf("%d", params.CRF))
-		args = append(args, "-tag:v", "hvc1") // Apple compatibility
-	case "h264", "avc":
-		args = append(args, "-c:v", "libx264")
-		args = append(args, "-preset", "medium")
-		args = append(args, "-crf", fmt.Sprintf("%d", params.CRF))
-	case "prores":
-		args = append(args, "-c:v", "prores_ks")
-		args = append(args, "-profile:v", "3")
-	default:
-		args = append(args, "-c:v", "libx265")
-		args = append(args, "-crf", fmt.Sprintf("%d", params.CRF))
-	}
+	// Video codec — hardware or software encoder.
+	args = b.appendVideoCodec(args, params)
 
 	// Frame rate preservation.
+	// Only force -r for sane rates; extreme rates (240/480/960fps slow-mo)
+	// are preserved naturally by ffmpeg's default passthrough. Forcing
+	// -r 480/1 causes libx265 to fail with obscure exit codes.
 	if params.KeepFramerate && probe.FrameRate != "" && probe.FrameRate != "0/0" {
-		args = append(args, "-r", probe.FrameRate)
+		if probe.FrameRateFloat > 0 && probe.FrameRateFloat <= maxPreservedFrameRate {
+			args = append(args, "-r", probe.FrameRate)
+		}
+		// Above maxPreservedFrameRate: no -r flag, ffmpeg preserves source timing.
 	}
 
 	// Timecode preservation.
@@ -117,6 +187,73 @@ func (b *FFmpegBuilder) BuildArgs(input, output string, params sync.ResolvedPara
 	args = append(args, output)
 
 	return args
+}
+
+// appendVideoCodec appends codec-specific args to the argument list.
+func (b *FFmpegBuilder) appendVideoCodec(args []string, params sync.ResolvedParams) []string {
+	codec := strings.ToLower(params.Codec)
+	crf := fmt.Sprintf("%d", params.CRF)
+
+	// Hardware encoders take precedence when available for the requested codec.
+	if b.hwEncoderH265 != "" && (codec == "hevc" || codec == "h265" || codec == "") {
+		switch b.hwAccel {
+		case "nvenc":
+			args = append(args, "-c:v", b.hwEncoderH265, "-preset", "p5", "-cq", crf, "-tag:v", "hvc1")
+		case "vaapi":
+			args = append(args, "-c:v", b.hwEncoderH265, "-qp", crf, "-tag:v", "hvc1")
+		case "videotoolbox":
+			args = append(args, "-c:v", b.hwEncoderH265, "-b:v", "0", "-q:v", crfToVideoToolboxQ(crf), "-tag:v", "hvc1")
+		case "qsv":
+			args = append(args, "-c:v", b.hwEncoderH265, "-preset", "medium", "-global_quality", crf, "-tag:v", "hvc1")
+		}
+		return args
+	}
+	if b.hwEncoderH264 != "" && (codec == "h264" || codec == "avc") {
+		switch b.hwAccel {
+		case "nvenc":
+			args = append(args, "-c:v", b.hwEncoderH264, "-preset", "p5", "-cq", crf)
+		case "vaapi":
+			args = append(args, "-c:v", b.hwEncoderH264, "-qp", crf)
+		case "videotoolbox":
+			args = append(args, "-c:v", b.hwEncoderH264, "-b:v", "0", "-q:v", crfToVideoToolboxQ(crf))
+		case "qsv":
+			args = append(args, "-c:v", b.hwEncoderH264, "-preset", "medium", "-global_quality", crf)
+		}
+		return args
+	}
+
+	// Software encoders.
+	switch codec {
+	case "hevc", "h265":
+		args = append(args, "-c:v", "libx265")
+		args = append(args, "-preset", "medium")
+		args = append(args, "-crf", crf)
+		args = append(args, "-tag:v", "hvc1") // Apple compatibility
+	case "h264", "avc":
+		args = append(args, "-c:v", "libx264")
+		args = append(args, "-preset", "medium")
+		args = append(args, "-crf", crf)
+	case "prores":
+		args = append(args, "-c:v", "prores_ks")
+		args = append(args, "-profile:v", "3")
+	default:
+		args = append(args, "-c:v", "libx265")
+		args = append(args, "-crf", crf)
+	}
+	return args
+}
+
+// crfToVideoToolboxQ converts a CRF value (0-51) to VideoToolbox quality (1-100).
+// Lower CRF = higher quality; lower q:v = higher quality in VideoToolbox.
+// Approximate mapping: CRF 0→100, CRF 51→1.
+func crfToVideoToolboxQ(crf string) string {
+	var c int
+	fmt.Sscanf(crf, "%d", &c)
+	q := 100 - (c * 99 / 51)
+	if q < 1 {
+		q = 1
+	}
+	return fmt.Sprintf("%d", q)
 }
 
 // scaleExpression builds the scale filter expression for a resolution target.

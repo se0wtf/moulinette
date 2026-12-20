@@ -19,8 +19,10 @@
         <span>
             {{if $p.FilesFailed}}{{$p.FilesFailed}} failed · {{end}}
             {{formatBytes $p.BytesDone}} / {{formatBytes $p.BytesTotal}}
+            {{if $p.CopiesTotal}} · {{$p.CopiesDone}}/{{$p.CopiesTotal}} copies{{end}}
         </span>
         <span>
+            {{if gt $p.TranscodeRate 0}}{{formatRate $p.TranscodeRate}} · {{end}}
             {{if gt $p.ETASeconds 0}}ETA {{formatDuration $p.ETASeconds}}{{end}}
             {{if gt $p.ElapsedSeconds 0}} · {{formatDuration $p.ElapsedSeconds}} elapsed{{end}}
         </span>
@@ -34,7 +36,7 @@
 {{end}}
 {{with .LastResult}}
 <p class="muted">
-    Last result: <span class="text-success">{{.Transcoded}} transcoded</span>{{if .Failed}}, <span class="text-error">{{.Failed}} failed</span>{{end}}{{if .Deleted}}, {{.Deleted}} deleted{{end}}
+    Last result: <span class="text-success">{{.Transcoded}} transcoded</span>{{if .Copied}}, {{.Copied}} copied{{end}}{{if .Failed}}, <span class="text-error">{{.Failed}} failed</span>{{end}}{{if .Deleted}}, {{.Deleted}} deleted{{end}}
 </p>
 {{end}}
 {{end}}

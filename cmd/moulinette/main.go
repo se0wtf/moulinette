@@ -150,6 +150,7 @@ func runSync(cfg *config.Config, dryRun bool) {
 	fmt.Println()
 	fmt.Printf("=== Result ===\n")
 	fmt.Printf("  Transcoded: %d\n", result.Transcoded)
+	fmt.Printf("  Copied:     %d\n", result.Copied)
 	fmt.Printf("  Failed:     %d\n", result.Failed)
 	fmt.Printf("  Deleted:    %d\n", result.Deleted)
 	fmt.Printf("  Skipped:    %d\n", result.Skipped)

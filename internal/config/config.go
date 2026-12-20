@@ -42,6 +42,9 @@ type Settings struct {
 	MassDeleteThreshold     int    `yaml:"mass_delete_threshold"`
 	ScanTimeoutSeconds      int    `yaml:"scan_timeout_seconds"`
 	WriteTimeoutSeconds     int    `yaml:"write_timeout_seconds"`
+	// HardwareAccel enables GPU-accelerated encoding.
+	// Values: "" (CPU only), "auto" (detect), "nvenc", "vaapi", "videotoolbox", "qsv".
+	HardwareAccel string `yaml:"hardware_accel"`
 	// TranscodeOnlyMatched defaults to true when unset. Pointer to
 	// distinguish "unset" from explicit false.
 	TranscodeOnlyMatched *bool `yaml:"transcode_only_matched"`

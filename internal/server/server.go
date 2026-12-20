@@ -81,6 +81,9 @@ func loadTemplates() (*template.Template, error) {
 		},
 		"formatBytes": formatBytes,
 		"formatDuration": formatDuration,
+		"formatRate": func(bytesPerSec float64) string {
+			return formatBytes(int64(bytesPerSec)) + "/s"
+		},
 	}
 	return template.New("").Funcs(funcs).ParseFS(templateFS, "templates/*.html")
 }
