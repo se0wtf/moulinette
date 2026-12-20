@@ -107,11 +107,57 @@ func TestMountChecker_NormalDestination(t *testing.T) {
 
 func TestMountChecker_MissingPath(t *testing.T) {
 	mc := NewMountChecker()
+	// /nonexistent cannot be created (permission denied on /), so it should be offline.
 	dest := config.Destination{Name: "test", Path: "/nonexistent", Type: "normal", Container: "mp4"}
 	status := mc.CheckDestination(dest, "/nonexistent")
 
 	if status.Online {
-		t.Error("expected offline for missing path")
+		t.Error("expected offline for uncreatable path")
+	}
+}
+
+func TestMountChecker_AutoCreateSubdir(t *testing.T) {
+	root := t.TempDir()
+	mc := NewMountChecker()
+
+	// Subdirectory that doesn't exist yet under a writable parent.
+	subdir := filepath.Join(root, "new-dest", "nested")
+	dest := config.Destination{Name: "test", Path: subdir, Type: "normal", Container: "mp4"}
+	status := mc.CheckDestination(dest, subdir)
+
+	if !status.Online {
+		t.Errorf("expected online for auto-created subdir, got offline: %s", status.Reason)
+	}
+
+	// Verify the directory was actually created.
+	if info, err := os.Stat(subdir); err != nil || !info.IsDir() {
+		t.Error("expected subdirectory to be created")
+	}
+}
+
+func TestMountChecker_SSHFSSubdirNotYetCreated(t *testing.T) {
+	root := t.TempDir()
+
+	// Fake mountinfo: root is a fuse.sshfs mount, but the subdir doesn't exist yet.
+	mountInfo := filepath.Join(root, "mountinfo")
+	content := "36 25 0:32 / / rw,relatime - rootfs rootfs rw\n" +
+		"42 36 0:46 / " + root + " rw,relatime - fuse.sshfs user@host rw\n"
+	os.WriteFile(mountInfo, []byte(content), 0o644)
+
+	mc := &MountChecker{MountInfoPath: mountInfo}
+
+	// Destination is a subdir of the sshfs mount that doesn't exist yet.
+	subdir := filepath.Join(root, "library", "videos")
+	dest := config.Destination{Name: "test", Path: subdir, Type: "sshfs", Container: "mp4"}
+	status := mc.CheckDestination(dest, subdir)
+
+	if !status.Online {
+		t.Errorf("expected online for sshfs subdir under valid mount, got offline: %s", status.Reason)
+	}
+
+	// Verify the subdirectory was created.
+	if info, err := os.Stat(subdir); err != nil || !info.IsDir() {
+		t.Error("expected subdirectory to be created under sshfs mount")
 	}
 }
 

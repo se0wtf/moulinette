@@ -24,6 +24,7 @@ type DashboardData struct {
 	ConfigYAML  string
 	Destinations []DestInfo
 	Plan        *syncplan.SyncPlan
+	Progress    transcode.ProgressInfo
 }
 
 // DestInfo is the view model for a destination.
@@ -32,6 +33,7 @@ type DestInfo struct {
 	Type   string
 	Path   string
 	Status string // "online" or "offline"
+	Reason string // populated when offline
 }
 
 // handleDashboard renders the main page.
@@ -49,6 +51,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		ConfigYAML:  yaml,
 		Destinations: s.getDestInfos(),
 		Plan:        s.state.CurrentPlan(),
+		Progress:    s.state.Progress(),
 	}
 
 	s.renderTemplate(w, "layout", data)
@@ -62,6 +65,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		StatusError: errMsg,
 		LastSyncAt:  s.state.LastSyncAt(),
 		LastResult:  s.state.LastResult(),
+		Progress:    s.state.Progress(),
 	}
 	s.renderTemplate(w, "status", data)
 }
@@ -98,7 +102,7 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 	s.renderTemplate(w, "layout", data)
 }
 
-// handleDryRun builds a plan without executing and returns the plan partial.
+// handleDryRun builds a plan synchronously and returns the plan partial.
 func (s *Server) handleDryRun(w http.ResponseWriter, r *http.Request) {
 	status, _ := s.state.Status()
 	if status == StatusPlanning || status == StatusRunning {
@@ -109,27 +113,25 @@ func (s *Server) handleDryRun(w http.ResponseWriter, r *http.Request) {
 	s.state.SetStatus(StatusPlanning, "")
 	s.state.Log("info", "dry-run: building plan...")
 
-	go func() {
-		defer s.state.SetStatus(StatusIdle, "")
+	cfg := s.state.Config()
+	exiftool := metadata.NewExifTool("")
+	planner := syncplan.NewPlanner(cfg, exiftool)
 
-		cfg := s.state.Config()
-		exiftool := metadata.NewExifTool("")
-		planner := syncplan.NewPlanner(cfg, exiftool)
+	plan, err := planner.BuildPlan()
+	if err != nil {
+		s.state.Log("error", fmt.Sprintf("dry-run failed: %v", err))
+		s.state.SetStatus(StatusError, err.Error())
+		data := DashboardData{Plan: nil}
+		s.renderTemplate(w, "plan", data)
+		return
+	}
 
-		plan, err := planner.BuildPlan()
-		if err != nil {
-			s.state.Log("error", fmt.Sprintf("dry-run failed: %v", err))
-			s.state.SetStatus(StatusError, err.Error())
-			return
-		}
+	s.state.SetPlan(plan)
+	s.state.SetStatus(StatusIdle, "")
+	s.state.Log("info", fmt.Sprintf("dry-run: %d transcodes, %d deletes, %d errors",
+		plan.TranscodeCount(), len(plan.Deletes), plan.ErrorCount()))
 
-		s.state.SetPlan(plan)
-		s.state.Log("info", fmt.Sprintf("dry-run: %d transcodes, %d deletes, %d errors",
-			plan.TranscodeCount(), len(plan.Deletes), plan.ErrorCount()))
-	}()
-
-	// Return current plan (may be stale, will update on next poll).
-	data := DashboardData{Plan: s.state.CurrentPlan()}
+	data := DashboardData{Plan: plan}
 	s.renderTemplate(w, "plan", data)
 }
 
@@ -194,6 +196,10 @@ func (s *Server) runSync() {
 	// Execute.
 	s.state.SetStatus(StatusRunning, "")
 	executor := transcode.NewExecutor(cfg)
+
+	executor.OnProgress = func(p transcode.ProgressInfo) {
+		s.state.SetProgress(p)
+	}
 
 	executor.OnTranscodeStart = func(file string) {
 		s.state.Log("info", fmt.Sprintf("transcode started: %s", file))
@@ -339,34 +345,28 @@ func (s *Server) handleConfigPost(w http.ResponseWriter, r *http.Request) {
 }
 
 // getDestInfos builds destination info for the template.
+// Checks live status on each call — does not rely on cached plan data.
 func (s *Server) getDestInfos() []DestInfo {
 	cfg := s.state.Config()
-	plan := s.state.CurrentPlan()
-
-	// Build a map of dest status from the last plan.
-	statusMap := make(map[string]string)
-	if plan != nil {
-		for _, ds := range plan.DestStatuses {
-			if ds.Online {
-				statusMap[ds.Name] = "online"
-			} else {
-				statusMap[ds.Name] = "offline"
-			}
-		}
-	}
+	mounts := syncplan.NewMountChecker()
 
 	infos := make([]DestInfo, 0, len(cfg.Destinations))
 	for _, d := range cfg.Destinations {
-		status := statusMap[d.Name]
-		if status == "" {
-			status = "unknown"
+		resolvedPath := cfg.ResolvePath(d.Path)
+		status := mounts.CheckDestination(d, resolvedPath)
+
+		info := DestInfo{
+			Name: d.Name,
+			Type: d.Type,
+			Path: d.Path,
 		}
-		infos = append(infos, DestInfo{
-			Name:   d.Name,
-			Type:   d.Type,
-			Path:   d.Path,
-			Status: status,
-		})
+		if status.Online {
+			info.Status = "online"
+		} else {
+			info.Status = "offline"
+			info.Reason = status.Reason
+		}
+		infos = append(infos, info)
 	}
 	return infos
 }
