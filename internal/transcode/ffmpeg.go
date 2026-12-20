@@ -30,25 +30,40 @@ func NewFFmpegBuilder(binary, hwAccel string) *FFmpegBuilder {
 	return b
 }
 
-// detectHardwareAccel probes ffmpeg for available hardware encoders.
+// detectHardwareAccel probes actual hardware by attempting a minimal encode
+// with each backend. Compiled-in encoders don't mean the hardware is present —
+// this runs a real 1-frame encode to verify.
 func detectHardwareAccel(binary string) string {
-	out, err := exec.Command(binary, "-hide_banner", "-encoders").Output()
-	if err != nil {
-		return ""
+	probes := []struct {
+		name string
+		args []string
+	}{
+		{"nvenc", []string{
+			"-init_hw_device", "cuda",
+			"-f", "lavfi", "-i", "testsrc=duration=0.1:size=128x128:rate=1",
+			"-c:v", "h264_nvenc", "-f", "null", "-",
+		}},
+		{"videotoolbox", []string{
+			"-f", "lavfi", "-i", "testsrc=duration=0.1:size=128x128:rate=1",
+			"-c:v", "h264_videotoolbox", "-f", "null", "-",
+		}},
+		{"vaapi", []string{
+			"-vaapi_device", "/dev/dri/renderD128",
+			"-f", "lavfi", "-i", "testsrc=duration=0.1:size=128x128:rate=1",
+			"-vf", "format=nv12,hwupload",
+			"-c:v", "h264_vaapi", "-f", "null", "-",
+		}},
+		{"qsv", []string{
+			"-f", "lavfi", "-i", "testsrc=duration=0.1:size=128x128:rate=1",
+			"-c:v", "h264_qsv", "-f", "null", "-",
+		}},
 	}
-	s := string(out)
-	// Prefer in order: NVENC (NVIDIA), VideoToolbox (macOS), VAAPI (Intel/AMD Linux), QSV (Intel).
-	if strings.Contains(s, "h264_nvenc") || strings.Contains(s, "hevc_nvenc") {
-		return "nvenc"
-	}
-	if strings.Contains(s, "h264_videotoolbox") || strings.Contains(s, "hevc_videotoolbox") {
-		return "videotoolbox"
-	}
-	if strings.Contains(s, "h264_vaapi") || strings.Contains(s, "hevc_vaapi") {
-		return "vaapi"
-	}
-	if strings.Contains(s, "h264_qsv") || strings.Contains(s, "hevc_qsv") {
-		return "qsv"
+
+	for _, probe := range probes {
+		cmd := exec.Command(binary, append([]string{"-hide_banner", "-loglevel", "error"}, probe.args...)...)
+		if err := cmd.Run(); err == nil {
+			return probe.name
+		}
 	}
 	return ""
 }
